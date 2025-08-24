@@ -1,0 +1,210 @@
+# Federated Learning Baselines - Git Ignore File
+
+# =============================================================================
+# Training Results and Outputs (Generated during experiments)
+# =============================================================================
+
+# Training run directories
+runs_*/
+runs/
+test_runs/
+quick_test_runs/
+proxruns/
+runs_fedavg_*/
+runs_fedprox_*/
+runs_hetero_*/
+runs_hetero_fedavg_*/
+hetero_fedavg_test_runs_*/
+
+# Temporary directories
+tmp/
+test_tmp/
+quick_test_tmp/
+
+# Splits cache (generated data splits)
+splits_cache/
+
+# Metrics and logs
+*.csv
+*.log
+logs/
+
+# =============================================================================
+# Model Files and Weights
+# =============================================================================
+
+# YOLO model weights (usually large files)
+*.pt
+*.pth
+*.weights
+*.onnx
+!yolo11n.pt  # Keep small model for reference
+
+# Checkpoints
+checkpoints/
+*.ckpt
+
+# =============================================================================
+# Python and Development
+# =============================================================================
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv/
+
+# IDE and editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# =============================================================================
+# System and OS
+# =============================================================================
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Linux
+*~
+.fuse_hidden*
+.directory
+.Trash-*
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# =============================================================================
+# Experiment and Research Specific
+# =============================================================================
+
+# Data directories (usually large and stored elsewhere)
+data/
+datasets/
+images/
+videos/
+
+# Experimental results
+experiments/
+results/
+plots/
+figures/
+*.png
+*.jpg
+*.jpeg
+*.gif
+!*.png  # Allow documentation images
+!docs/**/*.png
+!figures/**/*.png
+
+# Configuration backups
+*.bak
+*.backup
+*.orig
+
+# =============================================================================
+# Package Management
+# =============================================================================
+
+# Conda
+.conda/
+
+# Pip
+pip-log.txt
+pip-delete-this-directory.txt
+
+# =============================================================================
+# Documentation Build
+# =============================================================================
+
+# Sphinx
+docs/_build/
+docs/build/
+
+# =============================================================================
+# Federated Learning Specific
+# =============================================================================
+
+# Client data partitions (if generated locally)
+client_*/
+federated_*/
+
+# Large dataset partitions
+partition_*/
+
+# Claude Code specific directories
+.claude/
+
+# =============================================================================
+# Claude Code Specific
+# =============================================================================
+
+# Claude local configuration (keep private)
+CLAUDE.local.md
+
+# Generated documentation files (avoid auto-commits)
+EXPERIMENT_*.md
+FINAL_*.md
+PROJECT_*.md
+
+# =============================================================================
+# IMPORTANT: Files to ALWAYS KEEP
+# =============================================================================
+# These patterns ensure important files are never ignored:
+
+# Core framework files
+!core/
+!core/**
+!algorithms/
+!algorithms/**
+!legacy/
+
+# Documentation
+!README.md
+!*.md
+!docs/
+
+# Scripts
+!*.sh
+!*.py
+
+# Configuration
+!*.yaml
+!*.yml
+!*.json
