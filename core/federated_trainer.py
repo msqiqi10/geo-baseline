@@ -86,23 +86,23 @@ class FederatedTrainer:
             print("Pre-warming dataset caches via evaluation (no training)...")
             warm_model = YOLO(self.config.weights)
             
-            # Warm caches for all client datasets
+            # Only warm train split - YOLO will auto-build other caches when needed
             for client_idx, client_yaml_path in enumerate(client_yaml_paths):
                 print(f"Pre-warming client {client_idx + 1}/{len(client_yaml_paths)} cache...")
-                for split in ["train", "val", "test"]:
-                    try:
-                        _ = warm_model.val(
-                            data=str(client_yaml_path),
-                            device=self.config.device,
-                            batch=self.config.eval_batch,
-                            imgsz=self.config.imgsz,
-                            split=split,
-                            verbose=False,
-                            save=False,
-                            plots=False,
-                        )
-                    except Exception as eval_err:
-                        print(f"Warm-up eval on split '{split}' failed: {eval_err}")
+                try:
+                    # Only cache train split, others will be cached on-demand
+                    _ = warm_model.val(
+                        data=str(client_yaml_path),
+                        device=self.config.device,
+                        batch=self.config.eval_batch,
+                        imgsz=self.config.imgsz,
+                        split="train",
+                        verbose=False,
+                        save=False,
+                        plots=False,
+                    )
+                except Exception as eval_err:
+                    print(f"Warm-up cache failed: {eval_err}")
             print("Cache warm-up completed.")
         except Exception as e:
             print(f"Cache warm-up failed (continuing without): {e}")

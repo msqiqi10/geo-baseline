@@ -1,13 +1,13 @@
 #!/bin/bash
 
-# FedAvg Training Script for 50 Clients
+# FedAvg Training Script for 10 Clients
 # Created: $(date)
-# Description: Runs FedAvg algorithm on federated_partition_shared_50clients dataset
+# Description: Runs FedAvg algorithm on federated_partition_shared_10clients dataset
 
 set -e  # Exit on any error
 
 source /home/zzz0054/geo-trax/yolo_inference_env/bin/activate
-export CUDA_VISIBLE_DEVICES=7
+export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-7}
 
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,7 +20,7 @@ TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
 PROJECT_DIR="${BASELINES_DIR}/results/runs_fedavg_50clients_${TIMESTAMP}"
 METRICS_FILE="${PROJECT_DIR}/fedavg_50clients_metrics_${TIMESTAMP}.csv"
 
-# Training Parameters (same as 10 clients)
+# Training Parameters
 ROUNDS=10
 LOCAL_EPOCHS=5
 BATCH_SIZE=12
@@ -31,7 +31,7 @@ SEED=42
 
 # Print configuration
 echo "=========================================="
-echo "FedAvg Training Configuration (50 Clients)"
+echo "FedAvg Training Configuration"
 echo "=========================================="
 echo "Data Directory: ${FEDERATED_DATA_DIR}"
 echo "Weights: ${WEIGHTS_PATH}"
@@ -69,12 +69,11 @@ cd "${ALGORITHM_DIR}"
 
 # Run FedAvg training
 echo "Starting FedAvg training..."
-echo "Command: python fedavg_refactored.py --federated-clients-dir ${FEDERATED_DATA_DIR} --weights ${WEIGHTS_PATH} --clients 50 --rounds ${ROUNDS} --local-epochs ${LOCAL_EPOCHS} --batch ${BATCH_SIZE} --imgsz ${IMAGE_SIZE} --device ${DEVICE} --cache ${CACHE} --seed ${SEED} --project ${PROJECT_DIR} --metrics-file ${METRICS_FILE}"
+echo "Command: python fedavg_refactored.py --federated-clients-dir ${FEDERATED_DATA_DIR} --weights ${WEIGHTS_PATH} --rounds ${ROUNDS} --local-epochs ${LOCAL_EPOCHS} --batch ${BATCH_SIZE} --imgsz ${IMAGE_SIZE} --device ${DEVICE} --cache ${CACHE} --seed ${SEED} --project ${PROJECT_DIR} --metrics-file ${METRICS_FILE}"
 
 python fedavg_refactored.py \
     --federated-clients-dir "${FEDERATED_DATA_DIR}" \
     --weights "${WEIGHTS_PATH}" \
-    --clients 50 \
     --rounds ${ROUNDS} \
     --local-epochs ${LOCAL_EPOCHS} \
     --batch ${BATCH_SIZE} \

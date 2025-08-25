@@ -7,14 +7,15 @@
 set -e  # Exit on any error
 
 source /home/zzz0054/geo-trax/yolo_inference_env/bin/activate
-export CUDA_VISIBLE_DEVICES=5
+export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-7}
 
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BASELINES_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+BASELINES_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ALGORITHM_DIR="${BASELINES_DIR}/algorithms"
 FEDERATED_DATA_DIR="/home/zzz0054/box_videos/federated_partition_shared_10clients"
 WEIGHTS_PATH="/home/zzz0054/geo-trax/models/yolo11l.pt"
+
 # Generate timestamp for unique run identification
 TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
 PROJECT_DIR="${BASELINES_DIR}/results/runs_fedprox_10clients_${TIMESTAMP}"
@@ -44,7 +45,7 @@ echo "Image Size: ${IMAGE_SIZE}"
 echo "Device: ${DEVICE}"
 echo "Cache: ${CACHE}"
 echo "Seed: ${SEED}"
-echo "Mu (FedProx): ${MU}"
+echo "Mu: ${MU}"
 echo "=========================================="
 
 # Check dependencies
@@ -71,7 +72,7 @@ cd "${ALGORITHM_DIR}"
 
 # Run FedProx training
 echo "Starting FedProx training..."
-echo "Command: python fedprox_refactored.py --federated-clients-dir ${FEDERATED_DATA_DIR} --weights ${WEIGHTS_PATH} --rounds ${ROUNDS} --local-epochs ${LOCAL_EPOCHS} --batch ${BATCH_SIZE} --imgsz ${IMAGE_SIZE} --device ${DEVICE} --cache ${CACHE} --seed ${SEED} --mu ${MU} --project ${PROJECT_DIR} --metrics-file ${METRICS_FILE}"
+echo "Command: python fedprox_refactored.py --federated-clients-dir ${FEDERATED_DATA_DIR} --weights ${WEIGHTS_PATH} --rounds ${ROUNDS} --local-epochs ${LOCAL_EPOCHS} --batch ${BATCH_SIZE} --imgsz ${IMAGE_SIZE} --device ${DEVICE} --cache ${CACHE} --seed ${SEED} --project ${PROJECT_DIR} --metrics-file ${METRICS_FILE} --mu ${MU}"
 
 python fedprox_refactored.py \
     --federated-clients-dir "${FEDERATED_DATA_DIR}" \
@@ -83,10 +84,10 @@ python fedprox_refactored.py \
     --device "${DEVICE}" \
     --cache "${CACHE}" \
     --seed ${SEED} \
-    --mu ${MU} \
     --project "${PROJECT_DIR}" \
     --metrics-file "${METRICS_FILE}" \
-    --eval-batch 4
+    --eval-batch 4 \
+    --mu ${MU}
 
 echo "=========================================="
 echo "FedProx Training Completed!"

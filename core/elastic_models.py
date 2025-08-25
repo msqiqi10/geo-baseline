@@ -24,6 +24,11 @@ class ElasticConv(nn.Module):
         self.padding = original_conv.conv.padding
         self.kernel_size = original_conv.conv.kernel_size
         
+        # Copy YOLO specific attributes
+        self.f = getattr(original_conv, 'f', -1)
+        self.i = getattr(original_conv, 'i', None)
+        self.type = getattr(original_conv, 'type', 'conv')
+        
         self.internal_channels = max(16, int(self.out_channels * (1 - reduction_ratio)))
         
         # Bottleneck architecture: input_proj -> conv -> output_proj
@@ -42,16 +47,29 @@ class ElasticConv(nn.Module):
         with torch.no_grad():
             orig_weight = original_conv.conv.weight.data
             
-            # Input projection: select important input channels
-            if self.in_channels > self.internal_channels:
-                channel_importance = orig_weight.abs().sum(dim=(0, 2, 3))
-                k = min(self.internal_channels, channel_importance.size(0))
-                _, important_indices = torch.topk(channel_importance, k)
-                # Fix tensor dimensions: [out_channels, in_channels, 1, 1]
-                selected_channels = important_indices[:k] if k < len(important_indices) else important_indices
-                self.input_proj.weight.data[:self.internal_channels, :k] = orig_weight[:self.internal_channels, selected_channels].unsqueeze(-1).unsqueeze(-1)
+            # Input projection: extract 1x1 projection from original 3x3/5x5 conv
+            # Use global average pooling of original weights to create 1x1 projection
+            if orig_weight.size(2) > 1 or orig_weight.size(3) > 1:
+                # Average pool the spatial dimensions to create 1x1 kernel
+                pooled_weight = orig_weight.mean(dim=(2, 3), keepdim=False)  # [out_channels, in_channels]
+                
+                # Select most important channels
+                if self.in_channels > self.internal_channels:
+                    channel_importance = pooled_weight.abs().sum(dim=0)
+                    k = min(self.internal_channels, channel_importance.size(0))
+                    _, important_indices = torch.topk(channel_importance, k)
+                    selected_weight = pooled_weight[:self.internal_channels, important_indices[:k]]
+                    self.input_proj.weight.data[:self.internal_channels, :k, 0, 0] = selected_weight
+                else:
+                    # Direct copy if dimensions match
+                    out_size = min(orig_weight.size(0), self.internal_channels)
+                    in_size = min(orig_weight.size(1), self.in_channels)
+                    self.input_proj.weight.data[:out_size, :in_size, 0, 0] = pooled_weight[:out_size, :in_size]
             else:
-                self.input_proj.weight.data = torch.randn_like(self.input_proj.weight) * 0.1
+                # Original is already 1x1, direct copy
+                out_size = min(orig_weight.size(0), self.internal_channels)
+                in_size = min(orig_weight.size(1), self.in_channels)
+                self.input_proj.weight.data[:out_size, :in_size] = orig_weight[:out_size, :in_size]
             
             # Main conv: use most important filters
             if orig_weight.size(0) >= self.internal_channels:
@@ -60,18 +78,10 @@ class ElasticConv(nn.Module):
                 _, important_filters = torch.topk(filter_importance, k_filters)
                 selected_weight = orig_weight[important_filters[:k_filters]]
                 
-                if selected_weight.size(1) >= self.internal_channels:
-                    channel_importance = selected_weight.abs().sum(dim=(0, 2, 3))
-                    k_channels = min(self.internal_channels, channel_importance.size(0))
-                    _, important_channels = torch.topk(channel_importance, k_channels)
-                    # Fix tensor dimensions and ensure proper sizing
-                    out_size = min(k_filters, self.conv.weight.size(0))
-                    in_size = min(k_channels, self.conv.weight.size(1))
-                    self.conv.weight.data[:out_size, :in_size] = selected_weight[:out_size, important_channels[:in_size]]
-                else:
-                    out_size = min(k_filters, self.conv.weight.size(0))
-                    in_size = min(selected_weight.size(1), self.conv.weight.size(1))
-                    self.conv.weight.data[:out_size, :in_size] = selected_weight[:out_size, :in_size]
+                # Safe tensor copying with bounds checking
+                out_size = min(k_filters, self.conv.weight.size(0), selected_weight.size(0))
+                in_size = min(selected_weight.size(1), self.conv.weight.size(1))
+                self.conv.weight.data[:out_size, :in_size] = selected_weight[:out_size, :in_size]
             else:
                 # Initialize with random weights if not enough filters
                 self.conv.weight.data = torch.randn_like(self.conv.weight) * 0.1

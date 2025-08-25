@@ -7,11 +7,11 @@
 set -e  # Exit on any error
 
 source /home/zzz0054/geo-trax/yolo_inference_env/bin/activate
-export CUDA_VISIBLE_DEVICES=7
+export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-7}
 
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BASELINES_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+BASELINES_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ALGORITHM_DIR="${BASELINES_DIR}/algorithms"
 FEDERATED_DATA_DIR="/home/zzz0054/box_videos/federated_partition_shared_10clients"
 WEIGHTS_PATH="/home/zzz0054/geo-trax/models/yolo11l.pt"

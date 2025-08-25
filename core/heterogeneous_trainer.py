@@ -129,9 +129,8 @@ class HeterogeneousFederatedTrainer:
             # Create temporary weights file for aggregation
             temp_weights_path = self.tmp_dir / f"{run_name}_hetero_temp.pt"
             temp_weights_path.parent.mkdir(parents=True, exist_ok=True)
-            from core.weight_manager import WeightManager
-            weight_manager = WeightManager()
-            weight_manager.save_global_weights(client_model, temp_weights_path)
+            # Save model weights directly using PyTorch
+            client_model.save(str(temp_weights_path))
             trained_weights = temp_weights_path
         
         return {
@@ -233,28 +232,28 @@ class HeterogeneousFederatedTrainer:
         print("\nHeterogeneous federated training completed.")
     
     def pre_warm_caches(self, client_yaml_paths: List[Path]):
-        """Pre-warm dataset caches"""
+        """Pre-warm dataset caches - simplified version"""
         try:
             print("Pre-warming dataset caches...")
             warm_model = YOLO(self.config.weights)
             
-            # Warm caches for all client datasets
+            # Only warm train split - YOLO will auto-build other caches when needed
             for client_idx, client_yaml_path in enumerate(client_yaml_paths):
                 print(f"Pre-warming client {client_idx + 1}/{len(client_yaml_paths)} cache...")
-                for split in ["train", "val", "test"]:
-                    try:
-                        _ = warm_model.val(
-                            data=str(client_yaml_path),
-                            device=self.config.device,
-                            batch=self.config.eval_batch,
-                            imgsz=self.config.imgsz,
-                            split=split,
-                            verbose=False,
-                            save=False,
-                            plots=False,
-                        )
-                    except Exception as eval_err:
-                        print(f"Warm-up eval on split '{split}' failed: {eval_err}")
+                try:
+                    # Only cache train split, others will be cached on-demand
+                    _ = warm_model.val(
+                        data=str(client_yaml_path),
+                        device=self.config.device,
+                        batch=self.config.eval_batch,
+                        imgsz=self.config.imgsz,
+                        split="train",
+                        verbose=False,
+                        save=False,
+                        plots=False,
+                    )
+                except Exception as eval_err:
+                    print(f"Warm-up cache failed: {eval_err}")
             print("Cache warm-up completed.")
         except Exception as e:
             print(f"Cache warm-up failed (continuing without): {e}")

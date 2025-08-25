@@ -20,8 +20,8 @@ PROJECT_DIR="${BASELINES_DIR}/results/runs_hetero_fedavg_10clients_${TIMESTAMP}"
 METRICS_FILE="${PROJECT_DIR}/hetero_fedavg_10clients_metrics_${TIMESTAMP}.csv"
 
 # Training Parameters (same as FedAvg/FedProx)
-ROUNDS=10
-LOCAL_EPOCHS=5
+ROUNDS=2
+LOCAL_EPOCHS=2
 BATCH_SIZE=12
 IMAGE_SIZE=640
 DEVICE="0"
@@ -29,7 +29,7 @@ CACHE="disk"
 SEED=42
 
 # Heterogeneous FL Parameters
-ELASTIC_RATIO=0.6           # 60% of clients use elastic models
+ELASTIC_RATIO=0.5          # 50% of clients use elastic models
 TARGET_REDUCTION=0.3        # 30% parameter reduction for elastic models
 FINGERPRINT_DIM=256         # Fingerprint dimension for alignment
 LAMBDA_FP=0.1              # Fingerprint regularization weight
