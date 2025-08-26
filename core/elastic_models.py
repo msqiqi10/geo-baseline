@@ -108,13 +108,13 @@ class ElasticConv(nn.Module):
         # FedNSA: Apply pruning mask during forward pass
         masked_weight = self.conv.weight * self.conv_mask
         out = F.conv2d(out, masked_weight, None, self.conv.stride, self.conv.padding)
-        # FedNSA: NAS width selection - use only active channels
+        # FedNSA: NAS width selection - apply channel mask instead of truncation
         active_channels = int(self.max_width * self.active_width)
-        out = out[:, :active_channels]  # Select subset of channels
-        # Restore full width with zero padding for compatibility
         if active_channels < self.internal_channels:
-            pad_size = self.internal_channels - active_channels
-            out = F.pad(out, (0, 0, 0, 0, 0, pad_size))
+            # Create channel mask for NAS (don't truncate, just zero inactive channels)
+            channel_mask = torch.zeros_like(out)
+            channel_mask[:, :active_channels] = 1.0
+            out = out * channel_mask
         out = self.output_proj(out)
         out = self.bn(out)
         return self.act(out)
