@@ -40,6 +40,15 @@ class ElasticConv(nn.Module):
         self.bn = nn.BatchNorm2d(self.out_channels, eps=0.001, momentum=0.03)
         self.act = nn.SiLU(inplace=True)
         
+        # FedNSA: Pruning masks for magnitude-based pruning (10 lines implementation)
+        self.register_buffer('conv_mask', torch.ones_like(self.conv.weight))
+        self.register_buffer('proj_mask', torch.ones_like(self.output_proj.weight))
+        self.sparsity = 0.3  # FedNSA: 30% sparsity
+        # FedNSA: NAS supernet - multiple width choices [0.5, 0.75, 1.0]
+        self.width_choices = [0.5, 0.75, 1.0]
+        self.active_width = 1.0  # Start with full width
+        self.max_width = self.internal_channels
+        
         self._initialize_from_original(original_conv)
     
     def _initialize_from_original(self, original_conv: Conv):
@@ -96,10 +105,32 @@ class ElasticConv(nn.Module):
     
     def forward(self, x):
         out = self.input_proj(x)
-        out = self.conv(out)  
+        # FedNSA: Apply pruning mask during forward pass
+        masked_weight = self.conv.weight * self.conv_mask
+        out = F.conv2d(out, masked_weight, None, self.conv.stride, self.conv.padding)
+        # FedNSA: NAS width selection - use only active channels
+        active_channels = int(self.max_width * self.active_width)
+        out = out[:, :active_channels]  # Select subset of channels
+        # Restore full width with zero padding for compatibility
+        if active_channels < self.internal_channels:
+            pad_size = self.internal_channels - active_channels
+            out = F.pad(out, (0, 0, 0, 0, 0, pad_size))
         out = self.output_proj(out)
         out = self.bn(out)
         return self.act(out)
+    
+    def update_pruning_mask(self):
+        """FedNSA: Update pruning masks based on magnitude"""
+        with torch.no_grad():
+            # Magnitude-based pruning for conv layer
+            weight_magnitude = self.conv.weight.abs().view(-1)
+            k = int((1 - self.sparsity) * weight_magnitude.numel())
+            threshold, _ = torch.kthvalue(weight_magnitude, weight_magnitude.numel() - k)
+            self.conv_mask = (self.conv.weight.abs() >= threshold).float()
+    
+    def sample_width(self):
+        """FedNSA: Sample random width for NAS"""
+        self.active_width = np.random.choice(self.width_choices)
     
     def get_rigid_params(self) -> Dict[str, torch.Tensor]:
         """Get rigid parameters that participate in FedAvg"""
