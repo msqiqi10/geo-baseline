@@ -20,6 +20,7 @@ hetero_fedavg_test_runs_*/
 tmp/
 test_tmp/
 quick_test_tmp/
+tmp_gpu*/
 
 # Splits cache (generated data splits)
 splits_cache/
@@ -38,7 +39,6 @@ logs/
 *.pth
 *.weights
 *.onnx
-!yolo11n.pt  # Keep small model for reference
 
 # Checkpoints
 checkpoints/
@@ -53,6 +53,10 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
 .Python
 build/
 develop-eggs/
@@ -132,6 +136,14 @@ figures/
 !*.png  # Allow documentation images
 !docs/**/*.png
 !figures/**/*.png
+*.pdf
+
+# Numpy artifacts
+*.npy
+*.npz
+
+# Exclude local toy dataset from repo
+federated_toy_2clients/
 
 # Configuration backups
 *.bak
@@ -148,6 +160,18 @@ figures/
 # Pip
 pip-log.txt
 pip-delete-this-directory.txt
+pip-wheel-metadata/
+
+# Coverage
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Environment files
+.env
+.env.*
+*.env
 
 # =============================================================================
 # Documentation Build

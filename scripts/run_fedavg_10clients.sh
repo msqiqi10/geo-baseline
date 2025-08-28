@@ -1,8 +1,8 @@
 #!/bin/bash
 
-# FedAvg Training Script for 10 Clients
-# Created: $(date)
-# Description: Runs FedAvg algorithm on federated_partition_shared_10clients dataset
+# FedAvg Training Script
+# Usage: bash run_fedavg_10clients.sh [DATASET_NAME]
+# Example: bash run_fedavg_10clients.sh box_videos_10
 
 set -e  # Exit on any error
 
@@ -13,12 +13,26 @@ export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-7}
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASELINES_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ALGORITHM_DIR="${BASELINES_DIR}/algorithms"
-FEDERATED_DATA_DIR="/home/zzz0054/box_videos/federated_partition_shared_10clients"
+
+# Load dataset configurations
+source "${SCRIPT_DIR}/dataset_configs.sh"
+
+# Get dataset from parameter or default
+DATASET_NAME="${1:-box_videos_10}"
+CLIENT_COUNT=$(get_client_count "$DATASET_NAME")
+
+# Validate and get dataset path
+if ! validate_dataset "$DATASET_NAME"; then
+    list_datasets
+    exit 1
+fi
+
+FEDERATED_DATA_DIR=$(get_dataset_path "$DATASET_NAME")
 WEIGHTS_PATH="/home/zzz0054/geo-trax/models/yolo11l.pt"
 # Generate timestamp for unique run identification
 TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
-PROJECT_DIR="${BASELINES_DIR}/results/runs_fedavg_10clients_${TIMESTAMP}"
-METRICS_FILE="${PROJECT_DIR}/fedavg_10clients_metrics_${TIMESTAMP}.csv"
+PROJECT_DIR="${BASELINES_DIR}/results/runs_fedavg_${DATASET_NAME}_${TIMESTAMP}"
+METRICS_FILE="${PROJECT_DIR}/fedavg_${DATASET_NAME}_metrics_${TIMESTAMP}.csv"
 
 # Training Parameters
 ROUNDS=10
@@ -33,6 +47,7 @@ SEED=42
 echo "=========================================="
 echo "FedAvg Training Configuration"
 echo "=========================================="
+echo "Dataset: ${DATASET_NAME} (${CLIENT_COUNT} clients)"
 echo "Data Directory: ${FEDERATED_DATA_DIR}"
 echo "Weights: ${WEIGHTS_PATH}"
 echo "Project Dir: ${PROJECT_DIR}"

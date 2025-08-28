@@ -1,4 +1,6 @@
+import glob
 import json
+import os
 import random
 import shutil
 from pathlib import Path
@@ -81,8 +83,30 @@ class FederatedTrainer:
             self.weight_manager.save_global_weights(model, temp_weights_path)
             return temp_weights_path
     
+    def clear_old_caches(self, client_yaml_paths: List[Path]):
+        """Clear existing cache files to force regeneration"""
+        try:
+            print("Clearing old cache files...")
+            for client_yaml_path in client_yaml_paths:
+                # Get the directory containing the data.yaml file
+                client_dir = client_yaml_path.parent
+                # Find all .cache files in the client directory structure
+                cache_files = glob.glob(str(client_dir / "**" / "*.cache"), recursive=True)
+                for cache_file in cache_files:
+                    try:
+                        os.remove(cache_file)
+                        print(f"Removed cache: {cache_file}")
+                    except Exception as e:
+                        print(f"Warning: Could not remove cache {cache_file}: {e}")
+            print("Cache cleanup completed.")
+        except Exception as e:
+            print(f"Cache cleanup failed (continuing): {e}")
+    
     def pre_warm_caches(self, client_yaml_paths: List[Path]):
         try:
+            # Clear old caches first to handle corrupted cache files
+            self.clear_old_caches(client_yaml_paths)
+            
             print("Pre-warming dataset caches via evaluation (no training)...")
             warm_model = YOLO(self.config.weights)
             
