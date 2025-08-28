@@ -30,6 +30,7 @@ class MetricsEvaluator:
             batch=self.config.eval_batch,
             imgsz=self.config.imgsz,
             split=split,
+            cache=self._resolve_cache_option(self.config.cache),
             verbose=False,
             save=False,
             plots=False,
@@ -245,3 +246,15 @@ class MetricsEvaluator:
         )
         
         return row
+
+    def _resolve_cache_option(self, opt):
+        if isinstance(opt, bool):
+            return opt
+        s = str(opt).strip().lower()
+        if s in {"false", "0", "no", "none", "off"}:
+            return False
+        if s in {"true", "1", "yes", "on"}:
+            return True
+        if s in {"ram", "disk"}:
+            return s
+        return opt

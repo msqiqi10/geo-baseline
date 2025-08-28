@@ -4,11 +4,13 @@ Supports mixed client types with elastic and full YOLO models
 """
 import copy
 import json
+import os
 import random
 import shutil
 import torch
+import torch.nn.functional as F
 from pathlib import Path
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 from ultralytics import YOLO
 
@@ -16,7 +18,8 @@ from .federated_core import FederatedConfig
 from .data_loader import DataLoader
 from .metrics_evaluator import MetricsEvaluator
 from .elastic_models import ElasticYOLOModel, FingerprintComputer
-from .heterogeneous_aggregators import AggregatorStrategy, ClientTypeManager
+from .aggregators import AggregatorStrategy
+from .heterogeneous_aggregators import ClientTypeManager
 
 
 class HeterogeneousFederatedTrainer:
@@ -28,8 +31,19 @@ class HeterogeneousFederatedTrainer:
         self.evaluator = MetricsEvaluator(config)
         
         # Heterogeneous FL components
-        self.client_type_manager = ClientTypeManager(config.clients, config.elastic_ratio)
+        self.client_type_manager = ClientTypeManager(
+            config.clients, 
+            config.elastic_ratio,
+            elastic_schedule=getattr(config, 'elastic_schedule', 'gradual'),
+            warmup_rounds=getattr(config, 'warmup_rounds', 5)
+        )
         self.fingerprint_computer = FingerprintComputer(config.fingerprint_dim, config.device)
+        
+        # Cache for reusable client models to avoid deepcopy overhead
+        self.client_model_cache = {}
+        
+        # Track client sample counts for weighted aggregation
+        self.client_sample_counts = {}
         
         self._setup()
     
@@ -55,6 +69,30 @@ class HeterogeneousFederatedTrainer:
         torch.manual_seed(seed)
         torch.cuda.manual_seed_all(seed)
     
+    def get_client_sample_count(self, client_id: int, client_yaml_path: str) -> int:
+        """Get the number of training samples for a client"""
+        if client_id in self.client_sample_counts:
+            return self.client_sample_counts[client_id]
+        
+        try:
+            import yaml
+            with open(client_yaml_path, 'r') as f:
+                data = yaml.safe_load(f)
+                train_path = Path(data.get('path', '')) / 'train'
+                
+                # Count images in train directory
+                if train_path.exists():
+                    image_extensions = {'.jpg', '.jpeg', '.png', '.bmp', '.tif', '.tiff'}
+                    count = sum(1 for f in train_path.glob('*/*') if f.suffix.lower() in image_extensions)
+                    self.client_sample_counts[client_id] = max(1, count)  # At least 1 to avoid zero weight
+                    return self.client_sample_counts[client_id]
+        except Exception as e:
+            print(f"Warning: Could not count samples for client {client_id}: {e}")
+        
+        # Default to 100 if we can't determine sample count
+        self.client_sample_counts[client_id] = 100
+        return 100
+    
     def resolve_cache_option(self, opt):
         """Resolve cache option string to appropriate type"""
         if isinstance(opt, bool):
@@ -69,19 +107,33 @@ class HeterogeneousFederatedTrainer:
         return opt
     
     def create_client_model(self, client_id: int, global_model: YOLO) -> YOLO:
-        """Create appropriate model for client (elastic or full)"""
+        """Create appropriate model for client (elastic or full) with caching"""
         if self.client_type_manager.is_elastic_client(client_id):
             # Create elastic model
-            elastic_model = ElasticYOLOModel.create_elastic_model(
-                global_model, 
-                target_reduction=self.config.target_reduction
-            )
-            print(f"  Created elastic model for client {client_id}")
+            if client_id not in self.client_model_cache:
+                elastic_model = ElasticYOLOModel.create_elastic_model(
+                    global_model, 
+                    target_reduction=self.config.target_reduction
+                )
+                self.client_model_cache[client_id] = elastic_model
+                print(f"  Created elastic model for client {client_id}")
+            else:
+                # Reuse cached model and update weights
+                elastic_model = self.client_model_cache[client_id]
+                elastic_model.model.load_state_dict(global_model.model.state_dict(), strict=False)
+                print(f"  Reused elastic model for client {client_id}")
             return elastic_model
         else:
-            # Use full model
-            full_model = copy.deepcopy(global_model)
-            print(f"  Created full model for client {client_id}")
+            # Use full model with caching
+            if client_id not in self.client_model_cache:
+                full_model = copy.deepcopy(global_model)
+                self.client_model_cache[client_id] = full_model
+                print(f"  Created full model for client {client_id}")
+            else:
+                # Reuse cached model and update weights
+                full_model = self.client_model_cache[client_id]
+                full_model.model.load_state_dict(global_model.model.state_dict())
+                print(f"  Reused full model for client {client_id}")
             return full_model
     
     def train_one_client(self, client_id: int, round_index: int, global_model: YOLO,
@@ -93,8 +145,23 @@ class HeterogeneousFederatedTrainer:
         # Create client-specific model
         client_model = self.create_client_model(client_id, global_model)
         
-        # Train the model
+        # Update pruning masks and sample NAS width for elastic models
+        if self.client_type_manager.is_elastic_client(client_id) and hasattr(client_model, 'elastic_convs'):
+            # Update pruning masks periodically (every 5 rounds)
+            if round_index % 5 == 0:
+                for elastic_conv in client_model.elastic_convs:
+                    elastic_conv.update_pruning_mask()
+            
+            # Sample random NAS width for this training round
+            for elastic_conv in client_model.elastic_convs:
+                elastic_conv.sample_width()
+        
+        # Train the model with optimized dataloader settings
         run_name = f"client{client_id}_round{round_index}"
+        
+        # Optimize dataloader settings
+        workers = 0  # Use 0 workers to avoid hanging issues
+        
         client_model.train(
             data=client_yaml_path,
             epochs=self.config.local_epochs,
@@ -108,11 +175,15 @@ class HeterogeneousFederatedTrainer:
             verbose=False,
             save=self.config.save_models,
             plots=False,
+            workers=workers,
+            amp=True,  # Enable automatic mixed precision
         )
         
-        # Extract rigid parameters
+        # Extract rigid parameters (ensure CPU consistency)
         if self.client_type_manager.is_elastic_client(client_id):
             rigid_params = ElasticYOLOModel.extract_rigid_params(client_model)
+            # Ensure all params are on CPU
+            rigid_params = {k: v.detach().float().cpu() for k, v in rigid_params.items()}
         else:
             rigid_params = {k: v.detach().float().cpu() for k, v in client_model.model.state_dict().items()}
         
@@ -133,13 +204,17 @@ class HeterogeneousFederatedTrainer:
             client_model.save(str(temp_weights_path))
             trained_weights = temp_weights_path
         
+        # Get sample count for this client (for weighted aggregation)
+        sample_count = self.get_client_sample_count(client_id, client_yaml_path)
+        
         return {
             'rigid_params': rigid_params,
             'fingerprint': fingerprint,
-            'weight': 1.0,  # Equal weighting for simplicity
+            'weight': sample_count,  # Use sample count for weighting
             'client_type': client_type,
             'client_id': client_id,
-            'trained_weights': str(trained_weights)
+            'trained_weights': str(trained_weights),
+            'sample_count': sample_count
         }
     
     def train(self, aggregator: AggregatorStrategy):
@@ -168,6 +243,9 @@ class HeterogeneousFederatedTrainer:
         for round_idx in range(1, self.config.rounds + 1):
             print(f"\n===== Heterogeneous Federated Round {round_idx}/{self.config.rounds} =====")
             
+            # Update client type assignments based on schedule
+            self.client_type_manager.update_round(round_idx)
+            
             # Train all clients
             client_data = []
             for client_idx, client_yaml_path in enumerate(client_yaml_paths):
@@ -189,11 +267,28 @@ class HeterogeneousFederatedTrainer:
                 print("No clients successfully trained in this round")
                 continue
             
-            # Aggregate parameters
+            # Aggregate parameters with alignment-aware weighting
             print(f"Aggregating parameters from {len(client_data)} clients via {type(aggregator).__name__}...")
             
-            # Perform aggregation (HeterogeneousFedAvg only - no FedProx support)
-            aggregated_state = aggregator.aggregate(client_data)
+            # Compute alignment weights based on fingerprint similarity
+            if hasattr(aggregator, 'global_fingerprint'):
+                for client in client_data:
+                    # Compute cosine similarity between client and global fingerprint
+                    client_fp = client['fingerprint']
+                    global_fp = aggregator.global_fingerprint.to(client_fp.device)
+                    
+                    if global_fp.norm() > 0 and client_fp.norm() > 0:
+                        cos_sim = F.cosine_similarity(client_fp.unsqueeze(0), global_fp.unsqueeze(0))
+                        alignment_weight = torch.nn.functional.softplus(cos_sim * 2.0).item()  # Soft weighting
+                    else:
+                        alignment_weight = 1.0
+                    
+                    # Combine sample count weight with alignment weight
+                    client['weight'] = client['weight'] * alignment_weight
+                    print(f"  Client {client['client_id']}: samples={client['sample_count']}, alignment={alignment_weight:.3f}")
+            
+            # Perform aggregation
+            aggregated_state = aggregator.aggregate(client_data, global_prev_state=global_model.model.state_dict())
             
             # Update global model (skip if heterogeneous architectures have different shapes)
             with torch.no_grad():
@@ -232,22 +327,61 @@ class HeterogeneousFederatedTrainer:
         print("\nHeterogeneous federated training completed.")
     
     def pre_warm_caches(self, client_yaml_paths: List[Path]):
-        """Pre-warm dataset caches - simplified version"""
+        """Pre-warm dataset caches with guard to preserve disk caches"""
         try:
+            resolved_cache = self.resolve_cache_option(self.config.cache)
+            if resolved_cache is False:
+                print("Cache disabled (--cache False); skipping pre-warm.")
+                return
+
+            # For RAM cache/True, allow cleanup; for disk, preserve caches
+            if resolved_cache in {True, "ram"}:
+                # Remove any pre-existing caches to avoid stale data
+                try:
+                    from glob import glob
+                    for client_yaml_path in client_yaml_paths:
+                        client_dir = client_yaml_path.parent
+                        for cache_file in glob(str(client_dir / "**" / "*.cache"), recursive=True):
+                            try:
+                                os.remove(cache_file)
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
+            else:
+                print("Disk cache enabled; preserving existing .cache files (no cleanup).")
+
+            # Skip pre-warm entirely if every client already has a train cache
+            def has_existing_train_cache(client_dir: Path) -> bool:
+                try:
+                    from glob import glob
+                    train_specific = glob(str(client_dir / "**" / "train.cache"), recursive=True)
+                    if train_specific:
+                        return True
+                    any_cache = glob(str(client_dir / "**" / "*.cache"), recursive=True)
+                    return bool(any_cache)
+                except Exception:
+                    return False
+
+            client_dirs = [p.parent for p in client_yaml_paths]
+            if all(has_existing_train_cache(d) for d in client_dirs):
+                print("All client train caches detected; skipping pre-warm.")
+                return
+
             print("Pre-warming dataset caches...")
             warm_model = YOLO(self.config.weights)
-            
-            # Only warm train split - YOLO will auto-build other caches when needed
             for client_idx, client_yaml_path in enumerate(client_yaml_paths):
+                if has_existing_train_cache(client_yaml_path.parent):
+                    continue
                 print(f"Pre-warming client {client_idx + 1}/{len(client_yaml_paths)} cache...")
                 try:
-                    # Only cache train split, others will be cached on-demand
                     _ = warm_model.val(
                         data=str(client_yaml_path),
                         device=self.config.device,
                         batch=self.config.eval_batch,
                         imgsz=self.config.imgsz,
                         split="train",
+                        cache=resolved_cache,
                         verbose=False,
                         save=False,
                         plots=False,

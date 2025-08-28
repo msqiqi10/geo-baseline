@@ -104,23 +104,50 @@ class FederatedTrainer:
     
     def pre_warm_caches(self, client_yaml_paths: List[Path]):
         try:
-            # Clear old caches first to handle corrupted cache files
-            self.clear_old_caches(client_yaml_paths)
+            resolved_cache = self.resolve_cache_option(self.config.cache)
+            if resolved_cache is False:
+                print("Cache disabled (--cache False); skipping pre-warm.")
+                return
             
+            # When using RAM cache or boolean True, clear old caches first (avoid stale/corrupt)
+            if resolved_cache in {True, "ram"}:
+                self.clear_old_caches(client_yaml_paths)
+            else:
+                print("Disk cache enabled; preserving existing .cache files (no cleanup).")
+
+            # If all clients already have a train cache present, skip pre-warm completely
+            def has_existing_train_cache(client_dir: Path) -> bool:
+                try:
+                    train_specific = glob.glob(str(client_dir / "**" / "train.cache"), recursive=True)
+                    if train_specific:
+                        return True
+                    any_cache = glob.glob(str(client_dir / "**" / "*.cache"), recursive=True)
+                    return bool(any_cache)
+                except Exception:
+                    return False
+
+            client_dirs = [p.parent for p in client_yaml_paths]
+            clients_with_cache = [has_existing_train_cache(d) for d in client_dirs]
+            if all(clients_with_cache):
+                print("All client train caches detected; skipping pre-warm.")
+                return
+
             print("Pre-warming dataset caches via evaluation (no training)...")
             warm_model = YOLO(self.config.weights)
             
             # Only warm train split - YOLO will auto-build other caches when needed
             for client_idx, client_yaml_path in enumerate(client_yaml_paths):
+                if client_idx < len(clients_with_cache) and clients_with_cache[client_idx]:
+                    continue
                 print(f"Pre-warming client {client_idx + 1}/{len(client_yaml_paths)} cache...")
                 try:
-                    # Only cache train split, others will be cached on-demand
                     _ = warm_model.val(
                         data=str(client_yaml_path),
                         device=self.config.device,
                         batch=self.config.eval_batch,
                         imgsz=self.config.imgsz,
                         split="train",
+                        cache=resolved_cache,
                         verbose=False,
                         save=False,
                         plots=False,

@@ -31,6 +31,10 @@ class FederatedConfig:
     target_reduction: float = 0.3
     fingerprint_dim: int = 256
     lambda_fp: float = 0.1
+    elastic_schedule: str = 'gradual'  # 'fixed', 'gradual', 'adaptive'
+    warmup_rounds: int = 5
+    server_optimizer: str = 'fedadam'  # 'none', 'fedadam', 'fedyogi'
+    server_lr: float = 0.01
     
     # FedProx parameters
     mu: float = 0.01

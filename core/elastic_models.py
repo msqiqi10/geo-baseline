@@ -135,9 +135,9 @@ class ElasticConv(nn.Module):
     def get_rigid_params(self) -> Dict[str, torch.Tensor]:
         """Get rigid parameters that participate in FedAvg"""
         return {
-            'output_proj.weight': self.output_proj.weight,
-            'bn.weight': self.bn.weight,
-            'bn.bias': self.bn.bias
+            'output_proj.weight': self.output_proj.weight.detach().cpu(),
+            'bn.weight': self.bn.weight.detach().cpu(),
+            'bn.bias': self.bn.bias.detach().cpu()
         }
 
 
@@ -146,25 +146,37 @@ class ElasticYOLOModel:
     
     @staticmethod
     def create_elastic_model(base_model: YOLO, target_reduction: float = 0.3) -> YOLO:
-        """Create elastic version of YOLO model"""
+        """Create elastic version of YOLO model with NAS and pruning support"""
         elastic_model = copy.deepcopy(base_model)
         
         # Replace Conv layers with ElasticConv
-        ElasticYOLOModel._replace_conv_layers(elastic_model.model, target_reduction)
+        elastic_convs = []
+        ElasticYOLOModel._replace_conv_layers(elastic_model.model, target_reduction, elastic_convs)
+        
+        # Store elastic convs for pruning/NAS updates
+        elastic_model.elastic_convs = elastic_convs
+        
+        # Initialize pruning masks
+        for conv in elastic_convs:
+            conv.update_pruning_mask()
         
         return elastic_model
     
     @staticmethod
-    def _replace_conv_layers(model, reduction_ratio: float):
+    def _replace_conv_layers(model, reduction_ratio: float, elastic_convs: list = None):
         """Recursively replace Conv layers with ElasticConv"""
+        if elastic_convs is None:
+            elastic_convs = []
+            
         for name, module in model.named_children():
             if isinstance(module, Conv):
                 # Replace with ElasticConv
                 elastic_conv = ElasticConv(module, reduction_ratio)
                 setattr(model, name, elastic_conv)
+                elastic_convs.append(elastic_conv)
             else:
                 # Recurse into submodules
-                ElasticYOLOModel._replace_conv_layers(module, reduction_ratio)
+                ElasticYOLOModel._replace_conv_layers(module, reduction_ratio, elastic_convs)
     
     @staticmethod
     def extract_rigid_params(model: YOLO) -> OrderedDict:
@@ -176,14 +188,14 @@ class ElasticYOLOModel:
                 child_prefix = f"{prefix}.{name}" if prefix else name
                 
                 if isinstance(child, ElasticConv):
-                    # Get rigid parameters from elastic conv
+                    # Get rigid parameters from elastic conv (already on CPU)
                     for param_name, param in child.get_rigid_params().items():
-                        rigid_params[f"{child_prefix}.{param_name}"] = param.clone()
+                        rigid_params[f"{child_prefix}.{param_name}"] = param
                 elif hasattr(child, 'weight'):
-                    # Regular parameters
-                    rigid_params[f"{child_prefix}.weight"] = child.weight.clone()
+                    # Regular parameters - ensure CPU
+                    rigid_params[f"{child_prefix}.weight"] = child.weight.detach().cpu().clone()
                     if hasattr(child, 'bias') and child.bias is not None:
-                        rigid_params[f"{child_prefix}.bias"] = child.bias.clone()
+                        rigid_params[f"{child_prefix}.bias"] = child.bias.detach().cpu().clone()
                 else:
                     # Recurse
                     extract_from_module(child, child_prefix)
@@ -208,9 +220,18 @@ class FingerprintComputer:
     def compute_fingerprint(self, model: YOLO, client_id: int = 0) -> torch.Tensor:
         """Compute fingerprint for elastic model using Gaussian noise"""
         model.model.eval()
+        
+        # Save original device
+        original_device = next(model.model.parameters()).device
+        
         with torch.no_grad():
             # Generate consistent noise for fingerprint
             torch.manual_seed(42 + client_id)  # Consistent seed
+            
+            # Move model to fingerprint device temporarily if needed
+            if str(original_device) != str(self.device):
+                model.model = model.model.to(self.device)
+            
             noise = torch.randn(1, 3, 640, 640).to(self.device)
             
             try:
@@ -232,8 +253,15 @@ class FingerprintComputer:
                 else:
                     fingerprint = flat_features
                 
-                return fingerprint.squeeze(0)
+                # Move model back to original device
+                if str(original_device) != str(self.device):
+                    model.model = model.model.to(original_device)
+                
+                return fingerprint.squeeze(0).cpu()  # Return on CPU for consistency
                 
             except Exception as e:
                 print(f"Warning: Fingerprint computation failed: {e}")
-                return torch.zeros(self.fingerprint_dim).to(self.device)
+                # Move model back to original device even on failure
+                if str(original_device) != str(self.device):
+                    model.model = model.model.to(original_device)
+                return torch.zeros(self.fingerprint_dim).cpu()

@@ -33,6 +33,14 @@ def main():
     parser.add_argument("--target-reduction", type=float, default=0.3, help="Target parameter reduction for elastic models")
     parser.add_argument("--fingerprint-dim", type=int, default=256, help="Fingerprint dimension for alignment")
     parser.add_argument("--lambda-fp", type=float, default=0.1, help="Fingerprint regularization weight")
+    parser.add_argument("--elastic-schedule", type=str, default="gradual", 
+                       choices=['fixed', 'gradual', 'adaptive'], help="Elastic client scheduling strategy")
+    parser.add_argument("--warmup-rounds", type=int, default=5, help="Warmup rounds for gradual schedule")
+    
+    # Server-side optimizer parameters
+    parser.add_argument("--server-optimizer", type=str, default="fedadam", 
+                       choices=['none', 'fedadam', 'fedyogi'], help="Server-side optimizer")
+    parser.add_argument("--server-lr", type=float, default=0.01, help="Server learning rate for FedOpt")
     
     args = parser.parse_args()
     
@@ -44,7 +52,9 @@ def main():
     trainer = HeterogeneousFederatedTrainer(config)
     aggregator = HeterogeneousFedAvgAggregator(
         fingerprint_dim=args.fingerprint_dim,
-        lambda_fp=args.lambda_fp
+        lambda_fp=args.lambda_fp,
+        server_optimizer=args.server_optimizer,
+        server_lr=args.server_lr
     )
     
     trainer.train(aggregator)
